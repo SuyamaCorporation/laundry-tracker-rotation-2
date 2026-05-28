@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>洗濯ローテーション・トラッカー</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: linear-gradient(135deg, #1e1b4b 0%, #1e3a8a 50%, #93c5fd 100%); min-height: 100vh; }
+  @keyframes spin-slow { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+  .washer-drum { animation: spin-slow 3s linear infinite; }
+  .overdue { box-shadow: 0 0 12px rgba(239, 68, 68, 0.6); }
+</style>
+</head>
+<body class="text-indigo-50">
+<div class="max-w-4xl mx-auto p-4 sm:p-6">
+  <header class="mb-6 flex items-center gap-4">
+    <div class="w-16 h-16 rounded-full border-4 border-blue-300 bg-indigo-900 flex items-center justify-center">
+      <div class="washer-drum w-10 h-10 rounded-full border-4 border-dashed border-blue-200"></div>
+    </div>
+    <div>
+      <h1 class="text-3xl font-bold text-blue-100 drop-shadow">洗濯ローテーション</h1>
+      <p class="text-blue-200">推奨頻度との差分で本日洗うべき衣類を可視化</p>
+    </div>
+  </header>
+
+  <section class="bg-indigo-950/70 backdrop-blur rounded-xl p-4 mb-6 border border-blue-700">
+    <h2 class="text-xl font-semibold text-blue-200 mb-3">本日洗濯すべきアイテム</h2>
+    <ul id="today-list" aria-live="polite" class="space-y-2"></ul>
+  </section>
+
+  <section class="bg-indigo-950/70 backdrop-blur rounded-xl p-4 mb-6 border border-blue-700">
+    <h2 class="text-xl font-semibold text-blue-200 mb-3">アイテム追加</h2>
+    <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+      <input id="i-name" type="text" aria-label="衣類名" placeholder="例: パジャマ" class="bg-indigo-900 border border-blue-700 rounded px-3 py-2 text-blue-50 placeholder-blue-300 sm:col-span-2">
+      <input id="i-freq" type="number" aria-label="推奨頻度（日）" min="1" placeholder="頻度(日)" class="bg-indigo-900 border border-blue-700 rounded px-3 py-2 text-blue-50 placeholder-blue-300">
+      <button id="add" aria-label="アイテムを追加" class="bg-blue-600 hover:bg-blue-500 rounded px-4 py-2 font-semibold">追加</button>
+    </div>
+  </section>
+
+  <section class="bg-indigo-950/70 backdrop-blur rounded-xl p-4 border border-blue-700">
+    <h2 class="text-xl font-semibold text-blue-200 mb-3">登録アイテム</h2>
+    <ul id="all-list" class="space-y-2"></ul>
+  </section>
+</div>
+
+<script>
+  const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+  const KEY = 'laundry-tracker-rotation:items';
+  const DEFAULT = [
+    { id: 'l1', name: 'シャツ', freq: 1, last: null },
+    { id: 'l2', name: 'タオル', freq: 3, last: null },
+    { id: 'l3', name: 'シーツ', freq: 14, last: null },
+    { id: 'l4', name: 'ジーンズ', freq: 7, last: null },
+    { id: 'l5', name: 'パジャマ', freq: 4, last: null },
+    { id: 'l6', name: 'バスマット', freq: 7, last: null }
+  ];
+  let items = load();
+  function load() { try { return JSON.parse(localStorage.getItem(KEY)) ?? DEFAULT; } catch { return DEFAULT; } }
+  function save() { localStorage.setItem(KEY, JSON.stringify(items)); }
+
+  function daysSince(iso) {
+    if (!iso) return Infinity;
+    const d = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
+    return d;
+  }
+
+  function status(item) {
+    const ds = daysSince(item.last);
+    if (ds === Infinity) return { text: '未洗濯', cls: 'text-amber-300', overdue: true, diff: 999 };
+    const diff = ds - item.freq;
+    if (diff >= 0) return { text: `${ds}日経過（推奨${item.freq}日・要洗濯）`, cls: 'text-red-300', overdue: true, diff };
+    return { text: `${ds}日経過（あと${-diff}日）`, cls: 'text-blue-200', overdue: false, diff };
+  }
+
+  function render() {
+    const today = document.getElementById('today-list');
+    const all = document.getElementById('all-list');
+    today.textContent = ''; all.textContent = '';
+    const sorted = items.slice().sort((a, b) => status(b).diff - status(a).diff);
+    const overdue = sorted.filter(i => status(i).overdue);
+    if (!overdue.length) {
+      const li = document.createElement('li');
+      li.className = 'text-blue-200';
+      li.textContent = '本日洗うべきアイテムはありません';
+      today.appendChild(li);
+    } else {
+      overdue.forEach(i => today.appendChild(renderItem(i, true)));
+    }
+    sorted.forEach(i => all.appendChild(renderItem(i, false)));
+  }
+
+  function renderItem(item, highlight) {
+    const st = status(item);
+    const li = document.createElement('li');
+    li.className = 'bg-indigo-900/80 rounded-lg p-3 flex items-center gap-3 ' + (highlight && st.overdue ? 'overdue' : '');
+    const info = document.createElement('div');
+    info.className = 'flex-1';
+    const nm = document.createElement('div');
+    nm.className = 'font-semibold text-blue-50';
+    nm.textContent = item.name;
+    const stat = document.createElement('div');
+    stat.className = 'text-xs ' + st.cls;
+    stat.textContent = st.text;
+    info.appendChild(nm); info.appendChild(stat);
+    const wash = document.createElement('button');
+    wash.textContent = '洗濯した';
+    wash.setAttribute('aria-label', `${item.name} を洗濯した`);
+    wash.className = 'bg-blue-600 hover:bg-blue-500 px-3 py-1 rounded text-sm';
+    wash.addEventListener('click', () => {
+      item.last = new Date().toISOString();
+      save(); render();
+    });
+    const del = document.createElement('button');
+    del.textContent = '×';
+    del.setAttribute('aria-label', `${item.name} を削除`);
+    del.className = 'text-blue-300 hover:text-red-300 px-2';
+    del.addEventListener('click', () => {
+      items = items.filter(x => x.id !== item.id);
+      save(); render();
+    });
+    li.appendChild(info); li.appendChild(wash); li.appendChild(del);
+    return li;
+  }
+
+  document.getElementById('add').addEventListener('click', () => {
+    const name = document.getElementById('i-name').value.trim();
+    const freq = Number(document.getElementById('i-freq').value);
+    if (!name || !freq || freq < 1) return;
+    items.push({ id: 'l' + Date.now(), name, freq, last: null });
+    document.getElementById('i-name').value = '';
+    document.getElementById('i-freq').value = '';
+    save(); render();
+  });
+
+  render();
+</script>
+</body>
+</html>
